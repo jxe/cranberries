@@ -817,7 +817,9 @@ export function DocumentEditor({
         }
         onChange={(v, b) => store.set(type, row.id, field, v, b)}
         onEmpty={
-          field === "name" ? () => store.remove(type, row.id) : undefined
+          field === "name" && type !== connections?.goalCollection
+            ? () => store.remove(type, row.id)
+            : undefined
         }
       />
     );

@@ -582,3 +582,81 @@ test("uncrowned entries use the standard status order without graph focus", asyn
     ["good", "unknown", "improving", "bad", "focus"],
   );
 });
+
+test("saved goal names and descriptions override seeds without changing mapping identity or order", async () => {
+  const { connectionGoals, connectionStrength } =
+    await import("../src/connections");
+  const options = {
+    groupCollection: "project",
+    goalCollection: "goal",
+    memberField: "projects",
+    goals: [
+      {
+        id: "a",
+        label: "Old A",
+        title: "Old description",
+        projectField: "a2027",
+      },
+      { id: "b", label: "B", title: "B description", projectField: "b2027" },
+    ],
+  };
+  const goals = connectionGoals(options, {
+    goal: [{ id: "a", name: "Renamed", description: "" }],
+  });
+  assert.deepEqual(
+    goals.map((g) => g.id),
+    ["a", "b"],
+  );
+  assert.equal(goals[0].label, "Renamed");
+  assert.equal(goals[0].title, "");
+  assert.equal(goals[1].title, "B description");
+  assert.equal(
+    connectionStrength(goals[0], {
+      id: "p",
+      name: "Project",
+      a2027: "Primary",
+    }),
+    "Primary",
+  );
+});
+
+test("goal text uses the existing inline editors for signed-in editors and static text for visitors", () => {
+  const next = structuredClone(config);
+  next.collections.goal = {
+    fields: {
+      name: { type: "text" },
+      description: { type: "longtext", default: "" },
+    },
+  };
+  const initial = {
+    revision: 0,
+    data: {
+      ...data,
+      goal: [
+        { id: "g", name: "Trust", description: "A complete goal definition" },
+      ],
+    },
+  };
+  const store = new DocumentStore(next, initial, {
+    read: async () => initial,
+    commit: async () => ({ snapshot: initial }),
+    subscribe: () => () => {},
+  });
+  const props = {
+    store,
+    initialView: "connections" as const,
+    connections: {
+      groupCollection: "person",
+      goalCollection: "goal",
+      memberField: "leads",
+      goals: [{ id: "g", label: "Seed", title: "Seed definition" }],
+    },
+  };
+  const editable = renderToString(React.createElement(DocumentEditor, props));
+  assert.match(editable, /aria-label="goal name"/);
+  assert.match(editable, /aria-label="goal description"/);
+  store.readOnly = () => true;
+  const visitor = renderToString(React.createElement(DocumentEditor, props));
+  assert.match(visitor, /A complete goal definition/);
+  assert.doesNotMatch(visitor, /aria-label="goal (name|description)"/);
+});

@@ -1046,3 +1046,51 @@ both(
     assert.equal((await read(id)).data.person[0].royalTitle, "Princess");
   },
 );
+
+both(
+  "goals can be added to an existing document and their names and descriptions saved",
+  async () => {
+    const id = await create();
+    const next = structuredClone(config);
+    next.collections.goal = {
+      fields: {
+        name: { type: "text" },
+        description: { type: "longtext", default: "" },
+      },
+    };
+    await server.configure(id, next);
+    await commit(id, [
+      {
+        kind: "create",
+        type: "goal",
+        id: "g",
+        value: { id: "g", name: "Vibes", description: "Original description" },
+      },
+    ]);
+    await commit(id, [
+      {
+        kind: "set",
+        type: "goal",
+        id: "g",
+        field: "name",
+        before: "Vibes",
+        value: "Trust",
+      },
+      {
+        kind: "set",
+        type: "goal",
+        id: "g",
+        field: "description",
+        before: "Original description",
+        value: "A revised\n\ngoal definition.",
+      },
+    ]);
+    const saved = await read(id);
+    assert.equal(saved.data.goal[0].name, "Trust");
+    assert.equal(
+      saved.data.goal[0].description,
+      "A revised\n\ngoal definition.",
+    );
+    assert.deepEqual(saved.data.task[0].leads, data.task[0].leads);
+  },
+);

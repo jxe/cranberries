@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -11,6 +12,7 @@ export type ConnectionStrength = "Primary" | "Supporting" | "Unmapped";
 export type ConnectionViewOptions = {
   label?: string;
   groupCollection: string;
+  goalCollection?: string;
   memberField: string;
   detailFields?: string[];
   entryShortNameField?: string;
@@ -27,6 +29,21 @@ export type ConnectionViewOptions = {
     projectField?: string;
   }[];
 };
+export function connectionGoals(options: ConnectionViewOptions, data: Data) {
+  if (!options.goalCollection) return options.goals;
+  return options.goals.map((goal) => {
+    const row = data[options.goalCollection!]?.find(
+      (row) => row.id === goal.id,
+    );
+    return row
+      ? {
+          ...goal,
+          label: String(row.name),
+          title: String(row.description ?? goal.title),
+        }
+      : goal;
+  });
+}
 export function connectionStrength(
   goal: ConnectionViewOptions["goals"][number],
   project: Entity,
@@ -238,7 +255,7 @@ function AddRecord({
 }
 
 export function ConnectionEditor({
-  options,
+  options: inputOptions,
   data,
   main,
   entryLabel,
@@ -255,6 +272,10 @@ export function ConnectionEditor({
   onSetMembership,
   onCreate,
 }: Props) {
+  const options = useMemo(
+    () => ({ ...inputOptions, goals: connectionGoals(inputOptions, data) }),
+    [inputOptions, data],
+  );
   const projects = data[options.groupCollection] ?? [],
     entries = data[main] ?? [];
   const [selection, setSelection] = useState<Selection>(() =>
@@ -739,36 +760,54 @@ export function ConnectionEditor({
           <div className="dv-band-column">
             <h2>Goals</h2>
             <div className="dv-band-list">
-              {options.goals.map((g) => (
-                <div
-                  key={g.id}
-                  data-band-node={`goal:${g.id}`}
-                  className={className("goal", g.id, activeGoals.has(g.id))}
-                  onClick={(e) => selectBox("goal", g.id, e)}
-                >
-                  {g.projectField &&
-                    port(
-                      { type: "goal", id: g.id },
-                      `Connect ${g.label} to a project`,
-                      false,
-                    )}
-                  <button
-                    type="button"
-                    className="dv-band-box-select"
-                    aria-label={`Select ${g.label}`}
-                    aria-pressed={
-                      selection?.type === "goal" && selection.id === g.id
-                    }
-                    onClick={() => choose("goal", g.id)}
-                  />
-                  <strong className="dv-band-goal-title" data-band-text>
-                    {g.label}
-                  </strong>
-                  <small className="dv-band-goal-description" data-band-text>
-                    {g.title}
-                  </small>
-                </div>
-              ))}
+              {options.goals.map((g) => {
+                const row =
+                  options.goalCollection &&
+                  data[options.goalCollection]?.find((row) => row.id === g.id);
+                const editable =
+                  !!row &&
+                  !!options.goalCollection &&
+                  !readOnly &&
+                  canEdit(options.goalCollection, row);
+                return (
+                  <div
+                    key={g.id}
+                    data-band-node={`goal:${g.id}`}
+                    className={className("goal", g.id, activeGoals.has(g.id))}
+                    onClick={(e) => selectBox("goal", g.id, e)}
+                  >
+                    {g.projectField &&
+                      port(
+                        { type: "goal", id: g.id },
+                        `Connect ${g.label} to a project`,
+                        false,
+                      )}
+                    <button
+                      type="button"
+                      className="dv-band-box-select"
+                      aria-label={`Select ${g.label}`}
+                      aria-pressed={
+                        selection?.type === "goal" && selection.id === g.id
+                      }
+                      onClick={() => choose("goal", g.id)}
+                    />
+                    <strong className="dv-band-goal-title" data-band-text>
+                      {editable
+                        ? renderName(options.goalCollection!, row!, "name")
+                        : g.label}
+                    </strong>
+                    <small className="dv-band-goal-description" data-band-text>
+                      {editable
+                        ? renderName(
+                            options.goalCollection!,
+                            row!,
+                            "description",
+                          )
+                        : g.title}
+                    </small>
+                  </div>
+                );
+              })}
             </div>
           </div>
           <div className="dv-band-column">

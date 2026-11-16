@@ -368,3 +368,10 @@ same field for royal honors and portrait tooltips, falling back to the full name
 `unassignedLabel`. It clears graph focus to show all unassigned entries and
 updates as memberships change. `entryDescriptionField` shows a short preview
 beneath the entry name and expands into the multiline editor on selection.
+
+Set `goalCollection` to store a connection view's goal wording as records with
+`name` and `description` fields. The configured goals keep their stable IDs,
+order and project contribution fields; live records supply the text. Editors
+click names and descriptions to edit through the normal store, while visitors
+see static text and can still focus goals. Emptying a goal name does not delete
+its record or break project mappings.
