@@ -823,6 +823,12 @@ export function DocumentEditor({
         }
       />
     );
+  const connectionDetailFields = (type: string) =>
+    type === connections?.groupCollection
+      ? (connections.groupDetailFields ?? [])
+      : type === connections?.children?.collection
+        ? (connections.children.detailFields ?? [])
+        : [];
   const memberOf = (row: Entity, related: Entity) =>
     reverse
       ? (related[reverse.field] as string[]).includes(row.id)
@@ -929,7 +935,7 @@ export function DocumentEditor({
         className={d.summary ? "dv-count" : ""}
         label={
           d.summary
-            ? `${members.length} ${d.label ?? noun(d.of)}${members.length === 1 ? "" : "s"}`
+            ? `${members.length} ${members.length === 1 ? (d.label ?? noun(d.of)) : (d.label ?? noun(d.of)).replace(/y$/, "ie") + "s"}`
             : members.length
               ? members.map((r) => (
                   <span
@@ -1213,7 +1219,7 @@ export function DocumentEditor({
                   title={String(row.name)}
                   onClose={() => setRecordDetails(null)}
                 >
-                  {(connections.groupDetailFields ?? []).map((name) => (
+                  {connectionDetailFields(recordDetails.type).map((name) => (
                     <div className="dv-record-detail" key={name}>
                       <strong>{name}</strong>
                       {text(recordDetails.type, row, name)}
@@ -1335,8 +1341,7 @@ export function DocumentEditor({
               renderName={text}
               renderActions={(type, row) =>
                 (!fixed(type) && can(type, row)) ||
-                (type === connections.groupCollection &&
-                  connections.groupDetailFields?.length) ? (
+                connectionDetailFields(type).length ? (
                   <Menu
                     id={`connections:${type}:${row.id}:actions`}
                     className="dv-band-record-actions"
@@ -1344,18 +1349,17 @@ export function DocumentEditor({
                     ariaLabel={`Options for ${row.name}`}
                     label={<span aria-hidden="true">⋯</span>}
                   >
-                    {type === connections.groupCollection &&
-                      connections.groupDetailFields?.length && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpen(null);
-                            setRecordDetails({ type, id: row.id });
-                          }}
-                        >
-                          Details…
-                        </button>
-                      )}
+                    {connectionDetailFields(type).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(null);
+                          setRecordDetails({ type, id: row.id });
+                        }}
+                      >
+                        Details…
+                      </button>
+                    )}
                     {!fixed(type) && can(type, row) && (
                       <button
                         onClick={() => {
@@ -1370,7 +1374,14 @@ export function DocumentEditor({
                 ) : null
               }
               renderField={(row, name) =>
-                field(row, name, `connections:${row.id}`, true)
+                field(
+                  state.data[config.main].find(
+                    (source) => source.id === row.id,
+                  )!,
+                  name,
+                  `connections:${row.id}`,
+                  true,
+                )
               }
               fields={Object.keys(main).filter(
                 (name) => name !== "name" && name !== royalty?.membersField,
@@ -1385,14 +1396,75 @@ export function DocumentEditor({
                   connected,
                 )
               }
+              onSetChildMembership={(row, childId, connected) => {
+                if (connections.children)
+                  store.link(
+                    config.main,
+                    row.id,
+                    connections.children.memberField,
+                    childId,
+                    connected,
+                  );
+              }}
+              renderChildParents={
+                connections.children
+                  ? (row) => {
+                      const children = connections.children!;
+                      const assigned = row[children.parentField] as string[];
+                      const parents = state.data[connections.groupCollection];
+                      return (
+                        <Menu
+                          id={`parents:${row.id}`}
+                          ariaLabel={`Category for ${row.name}`}
+                          label={
+                            parents
+                              .filter((p) => assigned.includes(p.id))
+                              .map((p) => String(p.name))
+                              .join(", ") || "Assign category"
+                          }
+                          disabled={!can(children.collection, row)}
+                        >
+                          {parents.map((parent) => (
+                            <label className="dv-option" key={parent.id}>
+                              <input
+                                type="checkbox"
+                                checked={assigned.includes(parent.id)}
+                                aria-label={`Include ${parent.name}`}
+                                onChange={(event) =>
+                                  store.link(
+                                    children.collection,
+                                    row.id,
+                                    children.parentField,
+                                    parent.id,
+                                    event.target.checked,
+                                  )
+                                }
+                              />
+                              {String(parent.name)}
+                            </label>
+                          ))}
+                        </Menu>
+                      );
+                    }
+                  : undefined
+              }
               onSetConnection={(row, field, value) =>
                 store.set(connections.groupCollection, row.id, field, value)
               }
               onCreate={(type, name, project) => {
                 const row = newEntity(config, type, crypto.randomUUID());
                 row.name = name;
-                if (type === config.main && project)
-                  row[connections.memberField] = [project];
+                if (type === config.main && project) {
+                  if (connections.children && project.startsWith("child:"))
+                    row[connections.children.memberField] = [project.slice(6)];
+                  else row[connections.memberField] = [project];
+                }
+                if (
+                  connections.children &&
+                  type === connections.children.collection &&
+                  project
+                )
+                  row[connections.children.parentField] = [project];
                 store.create(type, row);
                 return row.id;
               }}

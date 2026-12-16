@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,6 +14,13 @@ export type ConnectionViewOptions = {
   label?: string;
   groupCollection: string;
   goalCollection?: string;
+  children?: {
+    collection: string;
+    parentField: string;
+    memberField: string;
+    label?: string;
+    detailFields?: string[];
+  };
   memberField: string;
   detailFields?: string[];
   entryShortNameField?: string;
@@ -43,6 +51,48 @@ export function connectionGoals(options: ConnectionViewOptions, data: Data) {
         }
       : goal;
   });
+}
+export const childConnectionId = (id: string) => `child:${id}`;
+export function connectionHierarchy(
+  options: ConnectionViewOptions,
+  data: Data,
+  main: string,
+) {
+  const parents = data[options.groupCollection] ?? [];
+  const children = options.children
+    ? (data[options.children.collection] ?? [])
+    : [];
+  const childRecords = new Map(
+    children.map((row) => [childConnectionId(row.id), row]),
+  );
+  const nodes: Entity[] = [
+    ...parents,
+    ...children.map((row): Entity => ({
+      ...row,
+      id: childConnectionId(row.id),
+    })),
+  ];
+  const entries: Entity[] = (data[main] ?? []).map((row): Entity => {
+    if (!options.children) return row;
+    const linkedChildren = members(row, options.children.memberField).flatMap(
+      (id) => {
+        const child = childRecords.get(childConnectionId(id));
+        return child
+          ? [
+              childConnectionId(id),
+              ...members(child, options.children!.parentField),
+            ]
+          : [];
+      },
+    );
+    return {
+      ...row,
+      [options.memberField]: [
+        ...new Set([...members(row, options.memberField), ...linkedChildren]),
+      ],
+    };
+  });
+  return { parents, children, childRecords, nodes, entries };
 }
 export function connectionStrength(
   goal: ConnectionViewOptions["goals"][number],
@@ -108,6 +158,12 @@ type Props = {
   canEdit(type: string, row: Entity): boolean;
   onSetConnection(row: Entity, field: string, value: ConnectionStrength): void;
   onSetMembership(entry: Entity, projectId: string, connected: boolean): void;
+  onSetChildMembership?(
+    entry: Entity,
+    childId: string,
+    connected: boolean,
+  ): void;
+  renderChildParents?(child: Entity): ReactNode;
   onCreate(type: string, name: string, project?: string): string;
 };
 const members = (row: Entity, field: string): string[] =>
@@ -269,15 +325,46 @@ export function ConnectionEditor({
   renderActions,
   canEdit,
   onSetConnection,
-  onSetMembership,
+  onSetMembership: setGroupMembership,
+  onSetChildMembership,
+  renderChildParents,
   onCreate,
 }: Props) {
   const options = useMemo(
     () => ({ ...inputOptions, goals: connectionGoals(inputOptions, data) }),
     [inputOptions, data],
   );
-  const projects = data[options.groupCollection] ?? [],
-    entries = data[main] ?? [];
+  const hierarchy = useMemo(
+    () => connectionHierarchy(options, data, main),
+    [options, data, main],
+  );
+  const {
+    nodes: projects,
+    entries,
+    parents,
+    children,
+    childRecords,
+  } = hierarchy;
+  const childParents = (id: string) =>
+    options.children && childRecords.has(id)
+      ? members(childRecords.get(id)!, options.children.parentField)
+      : [];
+  const onSetMembership = (
+    entry: Entity,
+    nodeId: string,
+    connected: boolean,
+  ) => {
+    const child = childRecords.get(nodeId);
+    if (child) onSetChildMembership?.(entry, child.id, connected);
+    else setGroupMembership(entry, nodeId, connected);
+  };
+  const directMember = (entry: Entity, nodeId: string) => {
+    const source = data[main].find((row) => row.id === entry.id)!;
+    const child = childRecords.get(nodeId);
+    return child && options.children
+      ? members(source, options.children.memberField).includes(child.id)
+      : members(source, options.memberField).includes(nodeId);
+  };
   const [selection, setSelection] = useState<Selection>(() =>
     projects[0] ? { type: "project", id: projects[0].id } : null,
   );
@@ -326,6 +413,7 @@ export function ConnectionEditor({
         ? { kind: "entry" as const, entry, project }
         : null;
     }
+    if (childRecords.has(project.id)) return null;
     const goal = options.goals.find((g) => g.id === ends.goalId);
     return goal?.projectField && canEdit(options.groupCollection, project)
       ? { kind: "goal" as const, goal, project }
@@ -436,7 +524,15 @@ export function ConnectionEditor({
     options.goals.forEach((g) => activeGoals.add(g.id));
     entries.forEach((e) => activeEntries.add(e.id));
   } else {
-    if (selection.type === "project") activeProjects.add(selection.id);
+    if (selection.type === "project") {
+      activeProjects.add(selection.id);
+      if (childRecords.has(selection.id))
+        childParents(selection.id).forEach((id) => activeProjects.add(id));
+      else
+        childRecords.forEach((child, id) => {
+          if (childParents(id).includes(selection.id)) activeProjects.add(id);
+        });
+    }
     if (selection.type === "goal") {
       const goal = options.goals.find((g) => g.id === selection.id);
       projects.forEach((p) => {
@@ -450,6 +546,11 @@ export function ConnectionEditor({
           entries.find((e) => e.id === selection.id)!,
           options.memberField,
         ).forEach((id) => activeProjects.add(id));
+    if (selection.type === "goal")
+      childRecords.forEach((child, id) => {
+        if (childParents(id).some((parent) => activeProjects.has(parent)))
+          activeProjects.add(id);
+      });
     options.goals.forEach((g) => {
       if (
         projects.some(
@@ -460,7 +561,11 @@ export function ConnectionEditor({
         activeGoals.add(g.id);
     });
     entries.forEach((e) => {
-      if (members(e, options.memberField).some((id) => activeProjects.has(id)))
+      if (
+        selection.type === "project" && childRecords.has(selection.id)
+          ? members(e, options.memberField).includes(selection.id)
+          : members(e, options.memberField).some((id) => activeProjects.has(id))
+      )
         activeEntries.add(e.id);
     });
     if (selection.type === "goal") {
@@ -485,12 +590,29 @@ export function ConnectionEditor({
     selection?.type === "project"
       ? projects.find((p) => p.id === selection.id)
       : undefined;
-  const sortedProjects = sortConnectionProjects(
-    projects,
+  const sortedParents = sortConnectionProjects(
+    parents,
     selection?.type === "goal"
       ? options.goals.find((g) => g.id === selection.id)
       : undefined,
   );
+  const parentForChild = (id: string) =>
+    sortedParents.find((p) => childParents(id).includes(p.id))?.id;
+  const sortedProjects = options.children
+    ? [
+        ...sortedParents.flatMap((parent) => [
+          parent,
+          ...projects.filter(
+            (node) =>
+              childRecords.has(node.id) &&
+              parentForChild(node.id) === parent.id,
+          ),
+        ]),
+        ...projects.filter(
+          (node) => childRecords.has(node.id) && !parentForChild(node.id),
+        ),
+      ]
+    : sortedParents;
   const selectBox = (
     type: NonNullable<Selection>["type"],
     id: string,
@@ -600,7 +722,7 @@ export function ConnectionEditor({
             );
         });
         entries.forEach((e) => {
-          if (members(e, options.memberField).includes(p.id))
+          if (directMember(e, p.id))
             connect(
               `project:${p.id}`,
               `entry:${e.id}`,
@@ -611,7 +733,18 @@ export function ConnectionEditor({
                   connectionStrength(
                     options.goals.find((g) => g.id === selection.id)!,
                     p,
-                  ) === "Primary"),
+                  ) === "Primary" ||
+                  (childRecords.has(p.id) &&
+                    childParents(p.id).some((id) => {
+                      const parent = parents.find((parent) => parent.id === id);
+                      return (
+                        parent &&
+                        connectionStrength(
+                          options.goals.find((g) => g.id === selection.id)!,
+                          parent,
+                        ) === "Primary"
+                      );
+                    }))),
               undefined,
               p.id,
               e.id,
@@ -779,7 +912,7 @@ export function ConnectionEditor({
                     {g.projectField &&
                       port(
                         { type: "goal", id: g.id },
-                        `Connect ${g.label} to a project`,
+                        `Connect ${g.label} to a ${groupLabel}`,
                         false,
                       )}
                     <button
@@ -811,47 +944,95 @@ export function ConnectionEditor({
             </div>
           </div>
           <div className="dv-band-column">
-            <h2>{groupLabel[0].toUpperCase() + groupLabel.slice(1)}s</h2>
-            <div className="dv-band-list">
-              {sortedProjects.map((p) => (
-                <div
-                  key={p.id}
-                  data-band-node={`project:${p.id}`}
-                  className={className(
-                    "project",
-                    p.id,
-                    activeProjects.has(p.id),
-                  )}
-                  onClick={(e) => selectBox("project", p.id, e)}
-                >
-                  {options.goals.some((g) => g.projectField) &&
-                    port(
-                      { type: "project", id: p.id, side: "goals" },
-                      `Connect ${p.name} to a goal`,
-                      !canEdit(options.groupCollection, p),
+            <h2>
+              {options.children
+                ? "Categories & initiatives"
+                : `${groupLabel[0].toUpperCase() + groupLabel.slice(1)}s`}
+            </h2>
+            <div
+              className={`dv-band-list${options.children ? " dv-band-hierarchy" : ""}`}
+            >
+              {sortedProjects.map((p) => {
+                const child = childRecords.get(p.id);
+                const type =
+                  child && options.children
+                    ? options.children.collection
+                    : options.groupCollection;
+                const source = child || p;
+                const firstUnassigned =
+                  child &&
+                  !parentForChild(p.id) &&
+                  sortedProjects.find(
+                    (node) =>
+                      childRecords.has(node.id) && !parentForChild(node.id),
+                  )?.id === p.id;
+                return (
+                  <Fragment key={p.id}>
+                    {firstUnassigned && (
+                      <div className="dv-band-unassigned-label">
+                        Unassigned initiatives
+                      </div>
                     )}
-                  <button
-                    type="button"
-                    className="dv-band-box-select"
-                    aria-label={`Select ${p.name}`}
-                    aria-pressed={
-                      selection?.type === "project" && selection.id === p.id
-                    }
-                    onClick={() => choose("project", p.id)}
-                  />
-                  <div className="dv-band-name" title={String(p.name)}>
-                    {renderName(options.groupCollection, p)}
-                  </div>
-                  {renderActions(options.groupCollection, p)}
-                  {port(
-                    { type: "project", id: p.id, side: "entries" },
-                    `Connect ${p.name} to an ${entryLabel}`,
-                    !entries.some((e) => canEdit(main, e)),
-                  )}
-                </div>
-              ))}
+                    <div
+                      key={p.id}
+                      data-band-node={`project:${p.id}`}
+                      className={`${className("project", p.id, activeProjects.has(p.id))}${options.children ? (child ? " dv-band-child" : " dv-band-parent") : ""}`}
+                      onClick={(e) => selectBox("project", p.id, e)}
+                    >
+                      {!child &&
+                        options.goals.some((g) => g.projectField) &&
+                        port(
+                          { type: "project", id: p.id, side: "goals" },
+                          `Connect ${p.name} to a goal`,
+                          !canEdit(options.groupCollection, p),
+                        )}
+                      <button
+                        type="button"
+                        className="dv-band-box-select"
+                        aria-label={`Select ${p.name}`}
+                        aria-pressed={
+                          selection?.type === "project" && selection.id === p.id
+                        }
+                        onClick={() => choose("project", p.id)}
+                      />
+                      <div className="dv-band-name" title={String(p.name)}>
+                        {renderName(type, source)}
+                      </div>
+                      {child && renderChildParents && (
+                        <div className="dv-band-child-parents">
+                          {renderChildParents(child)}
+                        </div>
+                      )}
+                      {renderActions(type, source)}
+                      {port(
+                        { type: "project", id: p.id, side: "entries" },
+                        `Connect ${p.name} to an ${entryLabel}`,
+                        !entries.some((e) => canEdit(main, e)),
+                      )}
+                    </div>
+                  </Fragment>
+                );
+              })}
             </div>
-            {!readOnly && !groupFixed && (
+            {options.children && !readOnly && (
+              <AddRecord
+                label={options.children.label || "initiative"}
+                onAdd={(name) => {
+                  const parentId =
+                    selectedProject &&
+                    (childRecords.has(selectedProject.id)
+                      ? childParents(selectedProject.id)[0]
+                      : selectedProject.id);
+                  setSelection({
+                    type: "project",
+                    id: childConnectionId(
+                      onCreate(options.children!.collection, name, parentId),
+                    ),
+                  });
+                }}
+              />
+            )}
+            {!options.children && !readOnly && !groupFixed && (
               <AddRecord
                 label={groupLabel}
                 onAdd={(name) =>
@@ -954,6 +1135,7 @@ export function ConnectionEditor({
                         (f) =>
                           f !== options.entryDescriptionField &&
                           ((f !== options.memberField &&
+                            f !== options.children?.memberField &&
                             f !== options.entryShortNameField &&
                             !options.detailFields?.includes(f)) ||
                             (selection?.type === "entry" &&

@@ -140,7 +140,7 @@ test("persisted goal contributions override static seeds, including an explicit 
       },
     }),
   );
-  assert.doesNotMatch(html, /Connect Goal to a project/);
+  assert.doesNotMatch(html, /Connect Goal to a person/);
   assert.doesNotMatch(html, /<select/);
   store.readOnly = () => false;
   const editableHtml = renderToString(
@@ -154,7 +154,7 @@ test("persisted goal contributions override static seeds, including an explicit 
       },
     }),
   );
-  assert.match(editableHtml, /Connect Goal to a project/);
+  assert.match(editableHtml, /Connect Goal to a person/);
   assert.match(editableHtml, /Connect Person to a goal/);
   assert.doesNotMatch(editableHtml, /<select/);
   assert.doesNotMatch(html, /stroke-dasharray/);
@@ -659,4 +659,107 @@ test("goal text uses the existing inline editors for signed-in editors and stati
   const visitor = renderToString(React.createElement(DocumentEditor, props));
   assert.match(visitor, /A complete goal definition/);
   assert.doesNotMatch(visitor, /aria-label="goal (name|description)"/);
+});
+
+test("category membership includes direct and initiative excellences without persisting derived links", async () => {
+  const { connectionHierarchy, primaryGoalEntryIds, sortConnectionEntries } =
+    await import("../src/connections");
+  const options = {
+    groupCollection: "category",
+    memberField: "categories",
+    children: {
+      collection: "project",
+      parentField: "categories",
+      memberField: "projects",
+    },
+    goals: [{ id: "g", label: "Goal", title: "Goal", projectField: "impact" }],
+    entryOrder: {
+      field: "assessment",
+      values: ["Current focus", "Bad", "Improving", "Good"],
+    },
+  };
+  const data = {
+    category: [
+      { id: "primary", name: "Primary", impact: "Primary" },
+      { id: "support", name: "Supporting", impact: "Supporting" },
+    ],
+    project: [
+      { id: "p", name: "Initiative", categories: ["primary"] },
+      { id: "s", name: "Supporting child", categories: ["support"] },
+      { id: "u", name: "Unassigned", categories: [] },
+    ],
+    excellence: [
+      {
+        id: "direct",
+        name: "Direct",
+        categories: ["primary"],
+        projects: [],
+        assessment: "Good",
+      },
+      {
+        id: "inherited",
+        name: "Inherited",
+        categories: [],
+        projects: ["p"],
+        assessment: "Bad",
+      },
+      {
+        id: "shared",
+        name: "Shared",
+        categories: ["support"],
+        projects: ["p"],
+        assessment: "Current focus",
+      },
+      {
+        id: "supporting",
+        name: "Supporting only",
+        categories: [],
+        projects: ["s"],
+        assessment: "Bad",
+      },
+      {
+        id: "unassigned",
+        name: "Unassigned",
+        categories: [],
+        projects: ["u"],
+        assessment: "Bad",
+      },
+    ],
+  };
+  const before = structuredClone(data);
+  const graph = connectionHierarchy(options, data, "excellence");
+  assert.deepEqual(
+    graph.entries.find((e) => e.id === "inherited")!.categories,
+    ["child:p", "primary"],
+  );
+  assert.deepEqual(
+    [
+      ...primaryGoalEntryIds(
+        graph.entries,
+        graph.nodes,
+        "categories",
+        options.goals[0],
+      ),
+    ].sort(),
+    ["direct", "inherited", "shared"],
+  );
+  assert.deepEqual(
+    sortConnectionEntries(graph.entries, graph.nodes, options, {
+      type: "project",
+      id: "primary",
+    })
+      .slice(0, 3)
+      .map((e) => e.id),
+    ["shared", "inherited", "direct"],
+  );
+  assert.deepEqual(
+    sortConnectionEntries(graph.entries, graph.nodes, options, {
+      type: "project",
+      id: "child:p",
+    })
+      .slice(0, 2)
+      .map((e) => e.id),
+    ["shared", "inherited"],
+  );
+  assert.deepEqual(data, before);
 });

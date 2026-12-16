@@ -375,3 +375,14 @@ order and project contribution fields; live records supply the text. Editors
 click names and descriptions to edit through the normal store, while visitors
 see static text and can still focus goals. Emptying a goal name does not delete
 its record or break project mappings.
+
+
+A Connections view can nest initiatives beneath its groups with
+`children: { collection, parentField, memberField, label, detailFields }`.
+The group's `memberField` stores direct entry links; `children.memberField`
+stores entry links to initiatives, and `children.parentField` stores each
+initiative's parent groups. Goal contributions remain on top-level groups.
+Selecting a group includes its initiatives' entries; goal focus includes only
+entries under Primary groups. Tubes show direct stored relationships, and both
+levels support entry connections and editing. Initiative category pickers use
+the normal reference editor/save path. Synthetic graph IDs never enter stored data.

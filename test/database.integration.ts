@@ -1094,3 +1094,83 @@ both(
     assert.deepEqual(saved.data.task[0].leads, data.task[0].leads);
   },
 );
+
+both(
+  "category goals and direct excellence links persist independently of initiative membership",
+  async () => {
+    const hierarchy: Config = {
+      title: "Hierarchy",
+      main: "excellence",
+      line: ["name"],
+      views: [],
+      collections: {
+        category: {
+          fields: {
+            name: { type: "text" },
+            contribution: {
+              type: "choice",
+              options: [
+                { name: "Unmapped" },
+                { name: "Primary" },
+                { name: "Supporting" },
+              ],
+            },
+          },
+        },
+        initiative: {
+          fields: {
+            name: { type: "text" },
+            categories: { type: "many", of: "category" },
+          },
+        },
+        excellence: {
+          fields: {
+            name: { type: "text" },
+            categories: { type: "many", of: "category" },
+            initiatives: { type: "many", of: "initiative" },
+          },
+        },
+      },
+    };
+    const id = await provision(hierarchy, {
+      category: [{ id: "c", name: "Category", contribution: "Primary" }],
+      initiative: [{ id: "i", name: "Initiative", categories: ["c"] }],
+      excellence: [
+        { id: "e", name: "Excellence", categories: [], initiatives: ["i"] },
+      ],
+    });
+    await commit(id, [
+      {
+        kind: "link",
+        type: "excellence",
+        id: "e",
+        field: "categories",
+        value: "c",
+      },
+    ]);
+    await commit(id, [
+      {
+        kind: "unlink",
+        type: "initiative",
+        id: "i",
+        field: "categories",
+        value: "c",
+      },
+    ]);
+    const saved = (await read(id)).data;
+    assert.deepEqual(saved.excellence[0].categories, ["c"]);
+    assert.deepEqual(saved.excellence[0].initiatives, ["i"]);
+    assert.deepEqual(saved.initiative[0].categories, []);
+    assert.equal(saved.category[0].contribution, "Primary");
+    await commit(id, [
+      {
+        kind: "unlink",
+        type: "excellence",
+        id: "e",
+        field: "categories",
+        value: "c",
+      },
+    ]);
+    assert.deepEqual((await read(id)).data.excellence[0].initiatives, ["i"]);
+  },
+);
