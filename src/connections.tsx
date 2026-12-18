@@ -18,6 +18,7 @@ export type ConnectionViewOptions = {
     collection: string;
     parentField: string;
     memberField: string;
+    linkEntries?: boolean;
     label?: string;
     detailFields?: string[];
   };
@@ -29,6 +30,7 @@ export type ConnectionViewOptions = {
   unassignedLabel?: string;
   groupDetailFields?: string[];
   entryOrder?: { field: string; values: string[] };
+  foldedEntryStatus?: string;
   goals: {
     id: string;
     label: string;
@@ -73,7 +75,7 @@ export function connectionHierarchy(
     })),
   ];
   const entries: Entity[] = (data[main] ?? []).map((row): Entity => {
-    if (!options.children) return row;
+    if (!options.children || options.children.linkEntries === false) return row;
     const linkedChildren = members(row, options.children.memberField).flatMap(
       (id) => {
         const child = childRecords.get(childConnectionId(id));
@@ -362,20 +364,41 @@ export function ConnectionEditor({
     const source = data[main].find((row) => row.id === entry.id)!;
     const child = childRecords.get(nodeId);
     return child && options.children
-      ? members(source, options.children.memberField).includes(child.id)
+      ? options.children.linkEntries !== false &&
+          members(source, options.children.memberField).includes(child.id)
       : members(source, options.memberField).includes(nodeId);
   };
   const [selection, setSelection] = useState<Selection>(() =>
     projects[0] ? { type: "project", id: projects[0].id } : null,
   );
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
+  const [entryStatus, setEntryStatus] = useState("");
+  const [showFoldedEntries, setShowFoldedEntries] = useState(false);
   const [expandedParents, setExpandedParents] = useState<Set<string>>(
     () => new Set(),
   );
   const unassignedEntries = options.unassignedField
     ? entries.filter((e) => members(e, options.unassignedField!).length === 0)
     : [];
-  const visibleEntries = onlyUnassigned ? unassignedEntries : entries;
+  const statusFilter = options.entryOrder;
+  const eligibleEntries = onlyUnassigned ? unassignedEntries : entries;
+  const statusEntries =
+    entryStatus && statusFilter
+      ? eligibleEntries.filter(
+          (entry) => entry[statusFilter.field] === entryStatus,
+        )
+      : eligibleEntries;
+  const foldedStatus =
+    !entryStatus && statusFilter ? options.foldedEntryStatus : undefined;
+  const isFoldedStatus = (entry: Entity) =>
+    statusFilter &&
+    foldedStatus !== undefined &&
+    entry[statusFilter.field] === foldedStatus;
+  const foldableCount = statusEntries.filter(isFoldedStatus).length;
+  const hasFoldedEntries = foldableCount > 0 && !showFoldedEntries;
+  const visibleEntries = hasFoldedEntries
+    ? statusEntries.filter((entry) => !isFoldedStatus(entry))
+    : statusEntries;
   const [paths, setPaths] = useState<BandPath[]>([]);
   const [tubeMenu, setTubeMenu] = useState<TubeMenu | null>(null);
   const [wire, setWire] = useState<Wire | null>(null);
@@ -411,6 +434,11 @@ export function ConnectionEditor({
     const project = projects.find((p) => p.id === ends.projectId);
     if (!project) return null;
     if (ends.kind === "entry") {
+      if (
+        options.children?.linkEntries === false &&
+        childRecords.has(project.id)
+      )
+        return null;
       const entry = entries.find((e) => e.id === ends.entryId);
       return entry && canEdit(main, entry)
         ? { kind: "entry" as const, entry, project }
@@ -642,7 +670,13 @@ export function ConnectionEditor({
   const entryList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (entryList.current) entryList.current.scrollTop = 0;
-  }, [selection?.type, selection?.id, onlyUnassigned]);
+  }, [
+    selection?.type,
+    selection?.id,
+    onlyUnassigned,
+    entryStatus,
+    hasFoldedEntries,
+  ]);
   const choose = (type: NonNullable<Selection>["type"], id: string) => {
     if (!suppress.current) {
       putWire(null);
@@ -667,7 +701,15 @@ export function ConnectionEditor({
           !visibleEntries.some((e) => e.id === selection.id)))
     )
       setSelection(null);
-  }, [data, selection, projects, entries, onlyUnassigned]);
+  }, [
+    data,
+    selection,
+    projects,
+    entries,
+    onlyUnassigned,
+    entryStatus,
+    hasFoldedEntries,
+  ]);
 
   useLayoutEffect(() => {
     const root = stage.current!;
@@ -777,7 +819,15 @@ export function ConnectionEditor({
       root.removeEventListener("scroll", schedule, true);
       cancelAnimationFrame(raf);
     };
-  }, [data, options, selection, onlyUnassigned, expandedParents]);
+  }, [
+    data,
+    options,
+    selection,
+    onlyUnassigned,
+    entryStatus,
+    hasFoldedEntries,
+    expandedParents,
+  ]);
 
   return (
     <div className="dv-band-view">
@@ -1041,11 +1091,12 @@ export function ConnectionEditor({
                         </div>
                       )}
                       {renderActions(type, source)}
-                      {port(
-                        { type: "project", id: p.id, side: "entries" },
-                        `Connect ${p.name} to an ${entryLabel}`,
-                        !entries.some((e) => canEdit(main, e)),
-                      )}
+                      {(!child || options.children?.linkEntries !== false) &&
+                        port(
+                          { type: "project", id: p.id, side: "entries" },
+                          `Connect ${p.name} to an ${entryLabel}`,
+                          !entries.some((e) => canEdit(main, e)),
+                        )}
                     </div>
                   </Fragment>
                 );
@@ -1088,9 +1139,28 @@ export function ConnectionEditor({
           <div className="dv-band-column">
             <h2>
               {entryLabel[0].toUpperCase() + entryLabel.slice(1)}s ·{" "}
-              {onlyUnassigned
+              {onlyUnassigned || entryStatus || hasFoldedEntries
                 ? `${visibleEntries.length} / ${entries.length}`
                 : entries.length}
+              {statusFilter && (
+                <select
+                  className="dv-band-filter"
+                  aria-label={`Filter ${entryLabel}s by status`}
+                  value={entryStatus}
+                  onChange={(event) => {
+                    setEntryStatus(event.target.value);
+                    setTubeMenu(null);
+                    putWire(null);
+                  }}
+                >
+                  <option value="">All statuses</option>
+                  {statusFilter.values.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </select>
+              )}
               {options.unassignedField && (
                 <button
                   type="button"
@@ -1107,11 +1177,28 @@ export function ConnectionEditor({
                   {unassignedEntries.length})
                 </button>
               )}
+              {foldableCount > 0 && (
+                <button
+                  type="button"
+                  className="dv-band-filter"
+                  aria-expanded={showFoldedEntries}
+                  onClick={() => {
+                    setShowFoldedEntries((value) => !value);
+                    setTubeMenu(null);
+                    putWire(null);
+                  }}
+                >
+                  {showFoldedEntries ? "▾ Hide" : "▸ Show"} {foldableCount}{" "}
+                  {foldedStatus}
+                </button>
+              )}
             </h2>
             <div className="dv-band-list" ref={entryList}>
-              {onlyUnassigned && !sortedEntries.length && (
+              {(onlyUnassigned || entryStatus) && !statusEntries.length && (
                 <p className="dv-band-filter-empty">
-                  All {entryLabel}s have a royal lead.
+                  {entryStatus
+                    ? `No ${entryLabel}s match the filters.`
+                    : `All ${entryLabel}s have a royal lead.`}
                 </p>
               )}
               {sortedEntries.map((e) => (
@@ -1212,7 +1299,15 @@ export function ConnectionEditor({
                 onAdd={(name) =>
                   setSelection({
                     type: "entry",
-                    id: onCreate(main, name, selectedProject?.id),
+                    id: onCreate(
+                      main,
+                      name,
+                      selectedProject &&
+                        (options.children?.linkEntries !== false ||
+                          !childRecords.has(selectedProject.id))
+                        ? selectedProject.id
+                        : undefined,
+                    ),
                   })
                 }
               />

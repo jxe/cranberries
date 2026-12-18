@@ -1384,7 +1384,13 @@ export function DocumentEditor({
                 )
               }
               fields={Object.keys(main).filter(
-                (name) => name !== "name" && name !== royalty?.membersField,
+                (name) =>
+                  name !== "name" &&
+                  name !== royalty?.membersField &&
+                  !(
+                    connections.children?.linkEntries === false &&
+                    name === connections.children.memberField
+                  ),
               )}
               canEdit={can}
               onSetMembership={(row, projectId, connected) =>
