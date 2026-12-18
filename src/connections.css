@@ -539,3 +539,21 @@
   padding: 9px 4px 2px;
   margin-top: 9px;
 }
+
+.dv-document .dv-band-disclosure {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 22px;
+  min-height: 24px;
+  margin-left: 2px;
+  border-radius: 4px;
+  color: #555;
+  font-size: 15px;
+  cursor: pointer;
+}
+.dv-document .dv-band-disclosure:hover {
+  background: #e9edf0;
+}
+.dv-band-parent .dv-band-disclosure + .dv-band-name {
+  padding-left: 0;
+}

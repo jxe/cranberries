@@ -369,6 +369,9 @@ export function ConnectionEditor({
     projects[0] ? { type: "project", id: projects[0].id } : null,
   );
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
+  const [expandedParents, setExpandedParents] = useState<Set<string>>(
+    () => new Set(),
+  );
   const unassignedEntries = options.unassignedField
     ? entries.filter((e) => members(e, options.unassignedField!).length === 0)
     : [];
@@ -602,11 +605,13 @@ export function ConnectionEditor({
     ? [
         ...sortedParents.flatMap((parent) => [
           parent,
-          ...projects.filter(
-            (node) =>
-              childRecords.has(node.id) &&
-              parentForChild(node.id) === parent.id,
-          ),
+          ...(expandedParents.has(parent.id)
+            ? projects.filter(
+                (node) =>
+                  childRecords.has(node.id) &&
+                  parentForChild(node.id) === parent.id,
+              )
+            : []),
         ]),
         ...projects.filter(
           (node) => childRecords.has(node.id) && !parentForChild(node.id),
@@ -772,7 +777,7 @@ export function ConnectionEditor({
       root.removeEventListener("scroll", schedule, true);
       cancelAnimationFrame(raf);
     };
-  }, [data, options, selection, onlyUnassigned]);
+  }, [data, options, selection, onlyUnassigned, expandedParents]);
 
   return (
     <div className="dv-band-view">
@@ -959,6 +964,12 @@ export function ConnectionEditor({
                     ? options.children.collection
                     : options.groupCollection;
                 const source = child || p;
+                const hasChildren =
+                  !child &&
+                  children.some(
+                    (row) => parentForChild(childConnectionId(row.id)) === p.id,
+                  );
+                const expanded = expandedParents.has(p.id);
                 const firstUnassigned =
                   child &&
                   !parentForChild(p.id) &&
@@ -995,6 +1006,32 @@ export function ConnectionEditor({
                         }
                         onClick={() => choose("project", p.id)}
                       />
+                      {hasChildren && (
+                        <button
+                          type="button"
+                          className="dv-band-disclosure"
+                          aria-label={`${expanded ? "Collapse" : "Expand"} ${p.name}`}
+                          aria-expanded={expanded}
+                          onClick={() => {
+                            putWire(null);
+                            setTubeMenu(null);
+                            if (
+                              expanded &&
+                              selectedProject &&
+                              parentForChild(selectedProject.id) === p.id
+                            )
+                              setSelection({ type: "project", id: p.id });
+                            setExpandedParents((current) => {
+                              const next = new Set(current);
+                              if (next.has(p.id)) next.delete(p.id);
+                              else next.add(p.id);
+                              return next;
+                            });
+                          }}
+                        >
+                          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                        </button>
+                      )}
                       <div className="dv-band-name" title={String(p.name)}>
                         {renderName(type, source)}
                       </div>
@@ -1021,8 +1058,12 @@ export function ConnectionEditor({
                   const parentId =
                     selectedProject &&
                     (childRecords.has(selectedProject.id)
-                      ? childParents(selectedProject.id)[0]
+                      ? parentForChild(selectedProject.id)
                       : selectedProject.id);
+                  if (parentId)
+                    setExpandedParents(
+                      (current) => new Set([...current, parentId]),
+                    );
                   setSelection({
                     type: "project",
                     id: childConnectionId(
