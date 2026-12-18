@@ -798,7 +798,12 @@ export function DocumentEditor({
   // A record with owners can be changed only by one of them.
   const can = (type: string, row: Entity) =>
     !readOnly && canEdit(config, type, row, signed?.person);
-  const text = (type: string, row: Entity, field = "name") =>
+  const text = (
+    type: string,
+    row: Entity,
+    field = "name",
+    fieldLabel = field,
+  ) =>
     fixed(type) ? (
       <span>{String(row[field])}</span>
     ) : (
@@ -806,7 +811,7 @@ export function DocumentEditor({
         readOnly={!can(type, row)}
         presenceKey={fieldKey(type, row.id, field)}
         value={String(row[field])}
-        label={`${noun(type)} ${field}`}
+        label={`${noun(type)} ${fieldLabel}`}
         multiline={fieldsOf(config, type)[field]?.type === "longtext"}
         placeholder={
           fieldsOf(config, type)[field]?.type === "longtext"
@@ -1219,12 +1224,15 @@ export function DocumentEditor({
                   title={String(row.name)}
                   onClose={() => setRecordDetails(null)}
                 >
-                  {connectionDetailFields(recordDetails.type).map((name) => (
-                    <div className="dv-record-detail" key={name}>
-                      <strong>{name}</strong>
-                      {text(recordDetails.type, row, name)}
-                    </div>
-                  ))}
+                  {connectionDetailFields(recordDetails.type).map((name) => {
+                    const label = connections.detailFieldLabels?.[name] ?? name;
+                    return (
+                      <div className="dv-record-detail" key={name}>
+                        <strong>{label}</strong>
+                        {text(recordDetails.type, row, name, label)}
+                      </div>
+                    );
+                  })}
                 </Dialog>
               ) : null;
             })()}
@@ -1339,9 +1347,15 @@ export function DocumentEditor({
               entryFixed={fixed(config.main)}
               groupFixed={fixed(connections.groupCollection)}
               renderName={text}
-              renderActions={(type, row) =>
-                (!fixed(type) && can(type, row)) ||
-                connectionDetailFields(type).length ? (
+              renderActions={(type, row) => {
+                const child =
+                  connections.children?.collection === type
+                    ? connections.children
+                    : undefined;
+                const canEdit = can(type, row);
+                return (child && canEdit) ||
+                  (!fixed(type) && canEdit) ||
+                  connectionDetailFields(type).length ? (
                   <Menu
                     id={`connections:${type}:${row.id}:actions`}
                     className="dv-band-record-actions"
@@ -1349,6 +1363,34 @@ export function DocumentEditor({
                     ariaLabel={`Options for ${row.name}`}
                     label={<span aria-hidden="true">⋯</span>}
                   >
+                    {child && canEdit && (
+                      <>
+                        <span className="dv-menu-title">Categories</span>
+                        {state.data[connections.groupCollection].map(
+                          (parent) => (
+                            <label className="dv-option" key={parent.id}>
+                              <input
+                                type="checkbox"
+                                checked={(
+                                  row[child.parentField] as string[]
+                                ).includes(parent.id)}
+                                aria-label={`Include ${parent.name}`}
+                                onChange={(event) =>
+                                  store.link(
+                                    type,
+                                    row.id,
+                                    child.parentField,
+                                    parent.id,
+                                    event.target.checked,
+                                  )
+                                }
+                              />
+                              {String(parent.name)}
+                            </label>
+                          ),
+                        )}
+                      </>
+                    )}
                     {connectionDetailFields(type).length > 0 && (
                       <button
                         type="button"
@@ -1360,7 +1402,7 @@ export function DocumentEditor({
                         Details…
                       </button>
                     )}
-                    {!fixed(type) && can(type, row) && (
+                    {!fixed(type) && canEdit && (
                       <button
                         onClick={() => {
                           store.remove(type, row.id);
@@ -1371,8 +1413,8 @@ export function DocumentEditor({
                       </button>
                     )}
                   </Menu>
-                ) : null
-              }
+                ) : null;
+              }}
               renderField={(row, name) =>
                 field(
                   state.data[config.main].find(
@@ -1412,48 +1454,6 @@ export function DocumentEditor({
                     connected,
                   );
               }}
-              renderChildParents={
-                connections.children
-                  ? (row) => {
-                      const children = connections.children!;
-                      const assigned = row[children.parentField] as string[];
-                      const parents = state.data[connections.groupCollection];
-                      return (
-                        <Menu
-                          id={`parents:${row.id}`}
-                          ariaLabel={`Category for ${row.name}`}
-                          label={
-                            parents
-                              .filter((p) => assigned.includes(p.id))
-                              .map((p) => String(p.name))
-                              .join(", ") || "Assign category"
-                          }
-                          disabled={!can(children.collection, row)}
-                        >
-                          {parents.map((parent) => (
-                            <label className="dv-option" key={parent.id}>
-                              <input
-                                type="checkbox"
-                                checked={assigned.includes(parent.id)}
-                                aria-label={`Include ${parent.name}`}
-                                onChange={(event) =>
-                                  store.link(
-                                    children.collection,
-                                    row.id,
-                                    children.parentField,
-                                    parent.id,
-                                    event.target.checked,
-                                  )
-                                }
-                              />
-                              {String(parent.name)}
-                            </label>
-                          ))}
-                        </Menu>
-                      );
-                    }
-                  : undefined
-              }
               onSetConnection={(row, field, value) =>
                 store.set(connections.groupCollection, row.id, field, value)
               }

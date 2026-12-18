@@ -29,6 +29,7 @@ export type ConnectionViewOptions = {
   unassignedField?: string;
   unassignedLabel?: string;
   groupDetailFields?: string[];
+  detailFieldLabels?: Record<string, string>;
   entryOrder?: { field: string; values: string[] };
   foldedEntryStatus?: string;
   goals: {
@@ -165,7 +166,6 @@ type Props = {
     childId: string,
     connected: boolean,
   ): void;
-  renderChildParents?(child: Entity): ReactNode;
   onCreate(type: string, name: string, project?: string): string;
 };
 const members = (row: Entity, field: string): string[] =>
@@ -329,7 +329,6 @@ export function ConnectionEditor({
   onSetConnection,
   onSetMembership: setGroupMembership,
   onSetChildMembership,
-  renderChildParents,
   onCreate,
 }: Props) {
   const options = useMemo(
@@ -1085,11 +1084,6 @@ export function ConnectionEditor({
                       <div className="dv-band-name" title={String(p.name)}>
                         {renderName(type, source)}
                       </div>
-                      {child && renderChildParents && (
-                        <div className="dv-band-child-parents">
-                          {renderChildParents(child)}
-                        </div>
-                      )}
                       {renderActions(type, source)}
                       {(!child || options.children?.linkEntries !== false) &&
                         port(

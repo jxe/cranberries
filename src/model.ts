@@ -45,7 +45,12 @@ export type Config = {
 export type GroupBy = string | { collection: string; field: string };
 // sort: "modified" puts the most recently changed first: rows in a flat or
 // field-grouped view, groups in a relationship view (whose rows keep its order).
-export type View = { label: string; groupBy?: GroupBy; sort?: "modified" };
+export type View = {
+  label: string;
+  groupBy?: GroupBy;
+  sort?: "modified";
+  rowOrder?: { field: string; values: string[] };
+};
 // `title` is the document's saved title; the config's until someone changes it.
 export type Snapshot = { data: Data; revision: number; title?: string };
 // link and unlink change one member of a relationship, so two people changing
@@ -251,6 +256,15 @@ export function sortGroups(
   stamp: (type: string, id: string) => string | undefined,
   collection: string,
 ): Group[] {
+  if (view.rowOrder) {
+    const { field, values } = view.rowOrder;
+    const ranks = new Map(values.map((value, index) => [value, index]));
+    const rank = (row: Entity) => ranks.get(String(row[field])) ?? ranks.size;
+    list = list.map((group) => ({
+      ...group,
+      rows: [...group.rows].sort((a, b) => rank(a) - rank(b)),
+    }));
+  }
   if (view.sort !== "modified") return list;
   const newest = <T>(items: T[], of: (item: T) => string | undefined) =>
     items
